@@ -1,0 +1,73 @@
+# Karpenter capacity tier 2 of 2: on-demand, for long or stateful CI jobs.
+#
+# Placement contract:
+#   - Nodes get the label ci-tier=ondemand and the taint
+#     capacity=on-demand.
+#   - Only runners that tolerate the taint and select the label can
+#     land here. Those are the runners tagged "ci-long" in GitLab.
+#   - Nothing interrupts these nodes for cost reasons: capacity type
+#     is on-demand and consolidation is effectively off (nodes are
+#     only disrupted when empty), so a forty minute job can trust
+#     that its node will still be there at minute thirty-nine.
+#
+# The CPU limit is the cost guardrail from the case study: this tier
+# is deliberately the minority of the fleet, and the limit makes cost
+# creep a visible scaling event instead of a silent bill increase.
+
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  name: ondemand-ci
+spec:
+  amiFamily: AL2023
+  role: ci-node-role            # must match terraform var.node_iam_role_name
+  subnetSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: ci-platform
+  securityGroupSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: ci-platform
+  tags:
+    workload: gitlab-ci
+    ci-tier: ondemand
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: ondemand-ci
+spec:
+  template:
+    metadata:
+      labels:
+        ci-tier: ondemand
+        capacity: on-demand
+        workload: gitlab-ci
+    spec:
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: ondemand-ci
+      taints:
+        - key: capacity
+          value: on-demand
+          effect: NoSchedule
+      requirements:
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["on-demand"]
+        - key: node.kubernetes.io/instance-type
+          operator: In
+          values: ["c7i.large", "c7i.xlarge", "c6i.large", "c6i.xlarge",
+                   "m7i.large", "m7i.xlarge", "m6i.large", "m6i.xlarge"]
+        - key: topology.kubernetes.io/zone
+          operator: In
+          values: ["us-west-2a", "us-west-2b", "us-west-2c"]
+      # Long lived nodes are fine here; stability is the point.
+      expireAfter: 168h
+  # Reliability guardrail: never consolidate a node that is running
+  # work. Nodes leave when they are empty, or not at all.
+  disruption:
+    consolidationPolicy: WhenEmpty
+    consolidateAfter: 30m
+  limits:
+    cpu: 200

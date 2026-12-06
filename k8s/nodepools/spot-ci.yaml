@@ -1,0 +1,70 @@
+# Karpenter capacity tier 1 of 2: Spot, for short retry-safe CI jobs.
+#
+# Placement contract:
+#   - Nodes get the label ci-tier=spot and the taint capacity=spot.
+#   - Only runners that tolerate the taint and select the label can
+#     land here. Those are the runners tagged "ci-short" in GitLab.
+#   - Jobs here are expected to be interrupted from time to time.
+#     They are short and stateless, so a retry is cheap.
+#
+# Consolidation is left ON for this tier: emptying and removing
+# underused Spot nodes is a cost feature here, not a reliability bug,
+# because no long job depends on these nodes surviving.
+
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  name: spot-ci
+spec:
+  amiFamily: AL2023
+  role: ci-node-role            # must match terraform var.node_iam_role_name
+  subnetSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: ci-platform
+  securityGroupSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: ci-platform
+  tags:
+    workload: gitlab-ci
+    ci-tier: spot
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: spot-ci
+spec:
+  template:
+    metadata:
+      labels:
+        ci-tier: spot
+        capacity: spot
+        workload: gitlab-ci
+    spec:
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: spot-ci
+      taints:
+        - key: capacity
+          value: spot
+          effect: NoSchedule
+      requirements:
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["spot"]
+        - key: node.kubernetes.io/instance-type
+          operator: In
+          values: ["c7i.large", "c7i.xlarge", "c6i.large", "c6i.xlarge",
+                   "m7i.large", "m7i.xlarge", "m6i.large", "m6i.xlarge"]
+        - key: topology.kubernetes.io/zone
+          operator: In
+          values: ["us-west-2a", "us-west-2b", "us-west-2c"]
+      # Runners are short lived; expire nodes regularly so the fleet
+      # keeps cycling onto fresh capacity.
+      expireAfter: 24h
+  # Consolidation is a feature on this tier.
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 1m
+  limits:
+    cpu: 500
