@@ -4,7 +4,7 @@ An architecture case study, with a runnable model, about a failure mode
 that shows up in a lot of cost-optimized Kubernetes CI fleets: treating
 ephemeral Spot capacity as if it were a capacity guarantee.
 
-## Recruiter overview
+## Overview
 
 - **Portfolio role.** This repo is a production-derived architecture
   case study. The incident pattern, the diagnosis, and the fix are drawn
